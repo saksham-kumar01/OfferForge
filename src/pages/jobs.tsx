@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Search, SlidersHorizontal, X, Bookmark, ChevronDown, Compass, TrendingUp } from 'lucide-react';
+import { Search, SlidersHorizontal, X, ChevronDown, Compass, TrendingUp } from 'lucide-react';
 import { DashboardLayout } from '@/components/dashboard-layout';
 import { PageHeader } from '@/components/page-header';
 import { JobCard } from '@/components/job-card';
@@ -10,9 +10,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import {
-  Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger,
+  Sheet, SheetContent, SheetHeader, SheetTitle,
 } from '@/components/ui/sheet';
-import { jobs, type JobType, type WorkMode, type ExperienceLevel } from '@/lib/mock-data';
+import { type JobType, type WorkMode, type ExperienceLevel } from '@/lib/mock-data';
+import { useOfferForgeData } from '@/hooks/use-offerforge';
+import { useToast } from '@/hooks/use-toast';
 
 const jobTypes: { label: string; value: JobType }[] = [
   { label: 'Full-time', value: 'full-time' },
@@ -42,9 +44,10 @@ const sortOptions = [
 
 type SortValue = (typeof sortOptions)[number]['value'];
 
-const skillOptions = ['Figma', 'React', 'TypeScript', 'Python', 'PostgreSQL', 'User Research', 'Go', 'Next.js'];
-
 export default function JobsPage() {
+  const { jobs, applications, saveOrApplyJob, deleteApplication } = useOfferForgeData();
+  const { toast } = useToast();
+
   const [query, setQuery] = useState('');
   const [selectedTypes, setSelectedTypes] = useState<JobType[]>([]);
   const [selectedModes, setSelectedModes] = useState<WorkMode[]>([]);
@@ -52,8 +55,19 @@ export default function JobsPage() {
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [minMatch, setMinMatch] = useState(0);
   const [sort, setSort] = useState<SortValue>('match');
-  const [savedJobs, setSavedJobs] = useState<Set<string>>(new Set(['job_04']));
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const skillOptions = useMemo(() => {
+    const allSkills = Array.from(new Set(jobs.flatMap((j) => j.skills)));
+    return allSkills.length > 0
+      ? allSkills.slice(0, 10)
+      : ['React', 'TypeScript', 'Node.js', 'Python', 'PostgreSQL', 'Next.js', 'Tailwind CSS', 'Figma'];
+  }, [jobs]);
+
+  const trackedJobIds = useMemo(
+    () => new Set(applications.map((a) => a.jobId)),
+    [applications]
+  );
 
   const toggleArray = <T,>(arr: T[], val: T, setter: (v: T[]) => void) => {
     setter(arr.includes(val) ? arr.filter((x) => x !== val) : [...arr, val]);
@@ -76,7 +90,7 @@ export default function JobsPage() {
       return 0;
     });
     return result;
-  }, [query, selectedTypes, selectedModes, selectedLevels, selectedSkills, minMatch, sort]);
+  }, [jobs, query, selectedTypes, selectedModes, selectedLevels, selectedSkills, minMatch, sort]);
 
   const activeFilterCount =
     selectedTypes.length + selectedModes.length + selectedLevels.length + selectedSkills.length + (minMatch > 0 ? 1 : 0);
@@ -85,12 +99,24 @@ export default function JobsPage() {
     setSelectedTypes([]); setSelectedModes([]); setSelectedLevels([]); setSelectedSkills([]); setMinMatch(0);
   };
 
-  const toggleSave = (id: string) => {
-    setSavedJobs((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
+  const toggleSave = async (id: string) => {
+    const job = jobs.find((j) => j.id === id);
+    if (!job) return;
+
+    const existing = applications.find((a) => a.jobId === id);
+    try {
+      if (!existing) {
+        await saveOrApplyJob(job, 'saved');
+        toast({ title: 'Job saved', description: `${job.title} at ${job.company} added to your tracker.` });
+      } else if (existing.stage === 'saved') {
+        await deleteApplication(existing.id);
+        toast({ title: 'Removed from saved', description: `${job.title} removed from your tracker.` });
+      } else {
+        toast({ title: 'Already in pipeline', description: `This role is currently in "${existing.stage}".` });
+      }
+    } catch {
+      toast({ title: 'Action failed', description: 'Could not update saved job.', variant: 'destructive' });
+    }
   };
 
   const FiltersContent = () => (
@@ -150,11 +176,10 @@ export default function JobsPage() {
             <button
               key={s}
               onClick={() => toggleArray(selectedSkills, s, setSelectedSkills)}
-              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                selectedSkills.includes(s)
+              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${selectedSkills.includes(s)
                   ? 'border-primary bg-primary text-primary-foreground'
                   : 'border-border bg-muted/30 text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
+                }`}
             >
               {s}
             </button>
@@ -196,7 +221,6 @@ export default function JobsPage() {
         </Button>
       </PageHeader>
 
-      {/* Search + sort bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -218,7 +242,6 @@ export default function JobsPage() {
       </div>
 
       <div className="mt-5 flex gap-6">
-        {/* Desktop filters sidebar */}
         <div className="hidden w-60 shrink-0 lg:block">
           <div className="sticky top-20">
             <div className="mb-4 flex items-center justify-between">
@@ -231,12 +254,11 @@ export default function JobsPage() {
           </div>
         </div>
 
-        {/* Job list */}
         <div className="min-w-0 flex-1">
           {filtered.length > 0 ? (
             <div className="grid gap-4 xl:grid-cols-2">
               {filtered.map((job) => (
-                <JobCard key={job.id} job={job} onToggleSave={toggleSave} isSaved={savedJobs.has(job.id)} />
+                <JobCard key={job.id} job={job} onToggleSave={toggleSave} isSaved={trackedJobIds.has(job.id)} />
               ))}
             </div>
           ) : (
@@ -252,7 +274,6 @@ export default function JobsPage() {
         </div>
       </div>
 
-      {/* Mobile filters sheet */}
       <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
         <SheetContent side="left" className="w-[300px] overflow-y-auto">
           <SheetHeader>

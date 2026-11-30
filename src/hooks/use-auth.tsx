@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { supabase } from '@/lib/supabase';
 
 interface AuthUser {
   id: string;
@@ -13,60 +15,75 @@ interface AuthContextValue {
   isLoading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (name: string, email: string, password: string) => Promise<void>;
-  signOut: () => void;
+  signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-const STORAGE_KEY = 'offerforge-auth';
+function mapSupabaseUser(sbUser: User): AuthUser {
+  const email = sbUser.email || '';
+  const fallbackName = email
+    .split('@')[0]
+    .replace(/[._-]/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+  const name = (sbUser.user_metadata?.full_name as string) || fallbackName || 'Saksham Kumar';
+  const avatar = name
+    .split(' ')
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase() || 'SK';
+
+  return {
+    id: sbUser.id,
+    name,
+    email,
+    role: 'Candidate',
+    avatar,
+  };
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      try {
-        setUser(JSON.parse(stored));
-      } catch {
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    }
-    const t = setTimeout(() => setIsLoading(false), 400);
-    return () => clearTimeout(t);
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ? mapSupabaseUser(session.user) : null);
+      setIsLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ? mapSupabaseUser(session.user) : null);
+      setIsLoading(false);
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
-  const persist = (u: AuthUser) => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
-    setUser(u);
+  const signIn = async (email: string, password: string) => {
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
   };
 
-  const signIn = async (email: string, _password: string) => {
-    await new Promise((r) => setTimeout(r, 700));
-    const name = email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    persist({
-      id: 'usr_local',
-      name: name || 'Avery Chen',
+  const signUp = async (name: string, email: string, password: string) => {
+    const { data, error } = await supabase.auth.signUp({
       email,
-      role: 'Owner',
-      avatar: (name || 'AC').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
+      password,
+      options: {
+        data: { full_name: name },
+      },
     });
+    if (error) throw error;
+    if (!data.session) {
+      throw new Error('Check your email to confirm your account, or disable Confirm Email in Supabase Auth settings.');
+    }
   };
 
-  const signUp = async (name: string, email: string, _password: string) => {
-    await new Promise((r) => setTimeout(r, 800));
-    persist({
-      id: 'usr_local',
-      name,
-      email,
-      role: 'Owner',
-      avatar: name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase() || 'AC',
-    });
-  };
-
-  const signOut = () => {
-    localStorage.removeItem(STORAGE_KEY);
+  const signOut = async () => {
+    await supabase.auth.signOut();
     setUser(null);
   };
 

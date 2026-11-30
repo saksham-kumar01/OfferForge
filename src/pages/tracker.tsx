@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Plus, ChevronLeft, ChevronRight, Clock, User, MoreHorizontal,
-  Calendar, ArrowRight, MessageSquare, Trash2, X, GripVertical,
+  Calendar, ArrowRight, MessageSquare, Trash2, GripVertical,
 } from 'lucide-react';
 import { DashboardLayout } from '@/components/dashboard-layout';
 import { PageHeader } from '@/components/page-header';
@@ -12,61 +12,76 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger,
+  Dialog, DialogContent, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import {
-  applications as initialApps, jobs, stageOrder, stageLabels, stageColors,
-  getJobById, type ApplicationStage, type Application,
+  stageOrder, stageLabels, stageColors,
+  type ApplicationStage, type Application,
 } from '@/lib/mock-data';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
+import { useOfferForgeData } from '@/hooks/use-offerforge';
 
 export default function TrackerPage() {
   const { toast } = useToast();
-  const [apps, setApps] = useState<Application[]>(initialApps);
+  const {
+    applications: apps,
+    getJobById,
+    updateStage,
+    saveApplicationNote,
+    deleteApplication,
+  } = useOfferForgeData();
+
   const [view, setView] = useState<'board' | 'list'>('board');
-  const [selectedApp, setSelectedApp] = useState<Application | null>(null);
+  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [newNote, setNewNote] = useState('');
 
-  const moveStage = (appId: string, direction: 1 | -1) => {
-    setApps((prev) =>
-      prev.map((a) => {
-        if (a.id !== appId) return a;
-        const idx = stageOrder.indexOf(a.stage);
-        const next = stageOrder[idx + direction];
-        if (!next) return a;
-        toast({ title: 'Application moved', description: `Moved to ${stageLabels[next]}` });
-        return { ...a, stage: next, updatedDate: '2026-08-20' };
-      })
-    );
+  const selectedApp = apps.find((a) => a.id === selectedAppId) || null;
+
+  const moveStage = async (appId: string, direction: 1 | -1) => {
+    const target = apps.find((a) => a.id === appId);
+    if (!target) return;
+    const idx = stageOrder.indexOf(target.stage);
+    const next = stageOrder[idx + direction];
+    if (!next) return;
+    try {
+      await updateStage(appId, next);
+      toast({ title: 'Application moved', description: `Moved to ${stageLabels[next]}` });
+    } catch {
+      toast({ title: 'Move failed', description: 'Could not update stage.', variant: 'destructive' });
+    }
   };
 
-  const moveToStage = (appId: string, stage: ApplicationStage) => {
-    setApps((prev) => prev.map((a) => (a.id === appId ? { ...a, stage, updatedDate: '2026-08-20' } : a)));
-    toast({ title: 'Application moved', description: `Moved to ${stageLabels[stage]}` });
+  const moveToStage = async (appId: string, stage: ApplicationStage) => {
+    try {
+      await updateStage(appId, stage);
+      toast({ title: 'Application moved', description: `Moved to ${stageLabels[stage]}` });
+    } catch {
+      toast({ title: 'Move failed', description: 'Could not update stage.', variant: 'destructive' });
+    }
   };
 
   const openDetail = (app: Application) => {
-    setSelectedApp(app);
+    setSelectedAppId(app.id);
     setDetailOpen(true);
     setNewNote('');
   };
 
-  const addNote = () => {
+  const addNote = async () => {
     if (!selectedApp || !newNote.trim()) return;
-    const updated = {
-      ...selectedApp,
-      notes: [...selectedApp.notes, { id: `n${Date.now()}`, text: newNote, timestamp: '2026-08-20', author: 'You' }],
-    };
-    setSelectedApp(updated);
-    setApps((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    const text = newNote.trim();
     setNewNote('');
-    toast({ title: 'Note added' });
+    try {
+      await saveApplicationNote(selectedApp.id, text);
+      toast({ title: 'Note saved' });
+    } catch {
+      toast({ title: 'Failed to save note', variant: 'destructive' });
+    }
   };
 
   const appsByStage = (stage: ApplicationStage) => apps.filter((a) => a.stage === stage);
@@ -98,19 +113,14 @@ export default function TrackerPage() {
               const color = stageColors[stage];
               return (
                 <div key={stage} className="flex w-[280px] shrink-0 flex-col">
-                  {/* Column header */}
                   <div className="mb-3 flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <span className={cn('h-2 w-2 rounded-full', color.dot)} />
                       <h3 className="text-sm font-semibold">{stageLabels[stage]}</h3>
                       <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">{stageApps.length}</Badge>
                     </div>
-                    <Button variant="ghost" size="icon" className="h-6 w-6 opacity-0">
-                      <Plus className="h-3.5 w-3.5" />
-                    </Button>
                   </div>
 
-                  {/* Cards */}
                   <div className="flex flex-col gap-2.5">
                     {stageApps.map((app) => {
                       const job = getJobById(app.jobId);
@@ -130,11 +140,10 @@ export default function TrackerPage() {
                             <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground/30 opacity-0 transition-opacity group-hover:opacity-100" />
                           </div>
 
-                          {/* Meta */}
                           <div className="mt-3 space-y-1.5">
                             <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                               <Calendar className="h-3 w-3" />
-                              {app.appliedDate ? `Applied ${app.appliedDate}` : 'Not yet applied'}
+                              {app.stage === 'saved' ? 'Saved to pipeline' : `Applied ${app.appliedDate}`}
                             </p>
                             {app.deadline && <DeadlineBadge deadline={app.deadline} />}
                             {app.nextStep && (
@@ -144,7 +153,6 @@ export default function TrackerPage() {
                             )}
                           </div>
 
-                          {/* Footer */}
                           <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5">
                             <div className="flex items-center gap-2">
                               {app.notes.length > 0 && (
@@ -194,58 +202,63 @@ export default function TrackerPage() {
           </div>
         </div>
       ) : (
-        /* List view */
         <Card className="overflow-hidden p-0">
-          <div className="divide-y divide-border">
-            {apps.map((app) => {
-              const job = getJobById(app.jobId);
-              if (!job) return null;
-              const color = stageColors[app.stage];
-              return (
-                <div
-                  key={app.id}
-                  className="group flex items-center gap-3 p-4 transition-colors hover:bg-muted/30 cursor-pointer"
-                  onClick={() => openDetail(app)}
-                >
-                  <CompanyLogo letter={job.logo} color={job.logoColor} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <Link
-                      to={`/app/jobs/${job.id}`}
-                      className="block truncate text-sm font-medium hover:text-primary"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {job.title}
-                    </Link>
-                    <p className="truncate text-xs text-muted-foreground">{job.company} · {job.location}</p>
+          {apps.length === 0 ? (
+            <div className="py-16 text-center text-sm text-muted-foreground">
+              No tracked applications yet. Head to Job Discovery to save or apply for roles!
+            </div>
+          ) : (
+            <div className="divide-y divide-border">
+              {apps.map((app) => {
+                const job = getJobById(app.jobId);
+                if (!job) return null;
+                const color = stageColors[app.stage];
+                return (
+                  <div
+                    key={app.id}
+                    className="group flex items-center gap-3 p-4 transition-colors hover:bg-muted/30 cursor-pointer"
+                    onClick={() => openDetail(app)}
+                  >
+                    <CompanyLogo letter={job.logo} color={job.logoColor} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <Link
+                        to={`/app/jobs/${job.id}`}
+                        className="block truncate text-sm font-medium hover:text-primary"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {job.title}
+                      </Link>
+                      <p className="truncate text-xs text-muted-foreground">{job.company} · {job.location}</p>
+                    </div>
+                    <div className="hidden items-center gap-2 sm:flex">
+                      {app.appliedDate && <span className="text-xs text-muted-foreground">{app.appliedDate}</span>}
+                      {app.deadline && <DeadlineBadge deadline={app.deadline} />}
+                    </div>
+                    <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium', color.bg, color.text, color.border)}>
+                      <span className={cn('h-1.5 w-1.5 rounded-full', color.dot)} />
+                      {stageLabels[app.stage]}
+                    </span>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => e.stopPropagation()}>
+                          <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenuItem onClick={() => openDetail(app)}>View details</DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        {stageOrder.filter((s) => s !== app.stage).map((s) => (
+                          <DropdownMenuItem key={s} onClick={() => moveToStage(app.id, s)}>
+                            Move to {stageLabels[s]}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
-                  <div className="hidden items-center gap-2 sm:flex">
-                    {app.appliedDate && <span className="text-xs text-muted-foreground">{app.appliedDate}</span>}
-                    {app.deadline && <DeadlineBadge deadline={app.deadline} />}
-                  </div>
-                  <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium', color.bg, color.text, color.border)}>
-                    <span className={cn('h-1.5 w-1.5 rounded-full', color.dot)} />
-                    {stageLabels[app.stage]}
-                  </span>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => e.stopPropagation()}>
-                        <MoreHorizontal className="h-4 w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-                      <DropdownMenuItem onClick={() => openDetail(app)}>View details</DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      {stageOrder.filter((s) => s !== app.stage).map((s) => (
-                        <DropdownMenuItem key={s} onClick={() => moveToStage(app.id, s)}>
-                          Move to {stageLabels[s]}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </Card>
       )}
 
@@ -269,7 +282,6 @@ export default function TrackerPage() {
                 </DialogHeader>
 
                 <div className="space-y-4 py-2">
-                  {/* Stage badge */}
                   <div className="flex items-center gap-2">
                     <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium', color.bg, color.text, color.border)}>
                       <span className={cn('h-1.5 w-1.5 rounded-full', color.dot)} />
@@ -278,14 +290,13 @@ export default function TrackerPage() {
                     {selectedApp.deadline && <DeadlineBadge deadline={selectedApp.deadline} />}
                   </div>
 
-                  {/* Move stage */}
                   <div>
                     <p className="mb-2 text-xs font-semibold text-muted-foreground">Move to stage</p>
                     <div className="flex flex-wrap gap-1.5">
                       {stageOrder.filter((s) => s !== selectedApp.stage).map((s) => (
                         <button
                           key={s}
-                          onClick={() => { moveToStage(selectedApp.id, s); setSelectedApp({ ...selectedApp, stage: s }); }}
+                          onClick={() => moveToStage(selectedApp.id, s)}
                           className={cn('inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-muted', stageColors[s].border, stageColors[s].text)}
                         >
                           {stageLabels[s]} <ArrowRight className="h-3 w-3" />
@@ -294,7 +305,6 @@ export default function TrackerPage() {
                     </div>
                   </div>
 
-                  {/* Next step */}
                   {selectedApp.nextStep && (
                     <div className="rounded-lg border border-warning/20 bg-warning/5 p-3">
                       <p className="flex items-center gap-1.5 text-xs font-semibold text-warning"><Clock className="h-3.5 w-3.5" /> Next step</p>
@@ -302,29 +312,10 @@ export default function TrackerPage() {
                     </div>
                   )}
 
-                  {/* Contacts */}
-                  {selectedApp.contacts.length > 0 && (
-                    <div>
-                      <p className="mb-2 text-xs font-semibold text-muted-foreground">Contacts</p>
-                      <div className="space-y-1.5">
-                        {selectedApp.contacts.map((c) => (
-                          <div key={c.name} className="flex items-center gap-2 text-sm">
-                            <div className="grid h-7 w-7 place-items-center rounded-full bg-gradient-to-br from-primary to-accent text-[10px] font-semibold text-primary-foreground">
-                              {c.name.split(' ').map((n) => n[0]).join('')}
-                            </div>
-                            <span className="font-medium">{c.name}</span>
-                            <span className="text-xs text-muted-foreground">{c.role}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Dates */}
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     {selectedApp.appliedDate && (
                       <div className="rounded-lg border border-border p-3">
-                        <p className="text-muted-foreground">Applied</p>
+                        <p className="text-muted-foreground">Added / Applied</p>
                         <p className="mt-0.5 font-medium">{selectedApp.appliedDate}</p>
                       </div>
                     )}
@@ -334,7 +325,6 @@ export default function TrackerPage() {
                     </div>
                   </div>
 
-                  {/* Notes */}
                   <div>
                     <p className="mb-2 text-xs font-semibold text-muted-foreground">Notes</p>
                     <div className="space-y-2">
@@ -349,7 +339,6 @@ export default function TrackerPage() {
                       )}
                     </div>
 
-                    {/* Add note */}
                     <div className="mt-2 flex gap-2">
                       <Textarea
                         value={newNote}
@@ -364,7 +353,6 @@ export default function TrackerPage() {
                     </div>
                   </div>
 
-                  {/* Actions */}
                   <div className="flex gap-2 border-t border-border pt-3">
                     <Button variant="outline" size="sm" asChild className="flex-1">
                       <Link to={`/app/jobs/${job.id}`}>View job</Link>
@@ -373,8 +361,8 @@ export default function TrackerPage() {
                       variant="outline"
                       size="sm"
                       className="text-destructive hover:text-destructive"
-                      onClick={() => {
-                        setApps((prev) => prev.filter((a) => a.id !== selectedApp.id));
+                      onClick={async () => {
+                        await deleteApplication(selectedApp.id);
                         setDetailOpen(false);
                         toast({ title: 'Application removed' });
                       }}

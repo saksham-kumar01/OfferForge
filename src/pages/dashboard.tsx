@@ -3,8 +3,8 @@ import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  Briefcase, Send, Phone, Trophy, Bookmark, TrendingUp, ArrowRight,
-  Clock, Calendar, CheckCircle2, XCircle, FileText, Target, Sparkles, Compass,
+  Briefcase, Send, Phone, Trophy, ArrowRight,
+  Clock, Target, Sparkles, Compass,
 } from 'lucide-react';
 import { DashboardLayout } from '@/components/dashboard-layout';
 import { PageHeader } from '@/components/page-header';
@@ -17,11 +17,9 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
-import {
-  dashboardStats, applications, jobs, activityFeed, stageLabels, stageOrder,
-  stageColors, getJobById, profile,
-} from '@/lib/mock-data';
-import { formatRelativeDate, deadlineLabel } from '@/lib/format';
+import { stageLabels, stageOrder, stageColors } from '@/lib/mock-data';
+import { deadlineLabel } from '@/lib/format';
+import { useOfferForgeData } from '@/hooks/use-offerforge';
 
 const tooltipStyle = {
   backgroundColor: 'hsl(var(--popover))',
@@ -42,6 +40,15 @@ const activityIcon = {
 };
 
 export default function DashboardPage() {
+  const { profile, jobs, applications, activityFeed, getJobById } = useOfferForgeData();
+
+  const totalApplications = applications.length;
+  const interviewsCount = applications.filter((a) => a.stage === 'interview').length;
+  const offersCount = applications.filter((a) => a.stage === 'offer').length;
+  const avgMatchScore = jobs.length
+    ? Math.round(jobs.reduce((acc, j) => acc + j.matchScore, 0) / jobs.length)
+    : 0;
+
   const stageCounts = stageOrder.map((stage) => ({
     stage,
     count: applications.filter((a) => a.stage === stage).length,
@@ -61,15 +68,13 @@ export default function DashboardPage() {
         </Button>
       </PageHeader>
 
-      {/* Stat cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Applications" value={String(dashboardStats.totalApplications)} icon={<Briefcase className="h-5 w-5" />} accent="primary" />
-        <StatCard label="Interviews" value={String(dashboardStats.interviews)} icon={<Phone className="h-5 w-5" />} accent="warning" />
-        <StatCard label="Offers" value={String(dashboardStats.offers)} icon={<Trophy className="h-5 w-5" />} accent="success" />
-        <StatCard label="Avg Match Score" value={`${dashboardStats.avgMatchScore}%`} icon={<Target className="h-5 w-5" />} accent="accent" />
+        <StatCard label="Applications" value={String(totalApplications)} icon={<Briefcase className="h-5 w-5" />} accent="primary" />
+        <StatCard label="Interviews" value={String(interviewsCount)} icon={<Phone className="h-5 w-5" />} accent="warning" />
+        <StatCard label="Offers" value={String(offersCount)} icon={<Trophy className="h-5 w-5" />} accent="success" />
+        <StatCard label="Avg Match Score" value={`${avgMatchScore}%`} icon={<Target className="h-5 w-5" />} accent="accent" />
       </div>
 
-      {/* Pipeline + trend */}
       <div className="mt-6 grid gap-4 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-2">
           <div className="flex items-center justify-between">
@@ -82,7 +87,6 @@ export default function DashboardPage() {
             </Button>
           </div>
 
-          {/* Pipeline bars */}
           <div className="mt-5 space-y-3">
             {stageCounts.filter((s) => s.stage !== 'rejected').map((s) => {
               const maxCount = Math.max(...stageCounts.map((x) => x.count), 1);
@@ -105,7 +109,6 @@ export default function DashboardPage() {
             })}
           </div>
 
-          {/* Trend chart */}
           <div className="mt-6 border-t border-border pt-5">
             <h4 className="text-xs font-medium text-muted-foreground">Activity over 14 days</h4>
             <div className="mt-3 h-[120px]">
@@ -129,7 +132,6 @@ export default function DashboardPage() {
           </div>
         </Card>
 
-        {/* Deadlines */}
         <Card className="p-5">
           <h3 className="text-sm font-semibold">Upcoming Deadlines</h3>
           <p className="text-xs text-muted-foreground">Don't miss these dates</p>
@@ -159,7 +161,6 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      {/* Active applications + recommended */}
       <div className="mt-6 grid gap-4 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-2">
           <div className="flex items-center justify-between">
@@ -172,6 +173,9 @@ export default function DashboardPage() {
             </Button>
           </div>
           <div className="mt-4 space-y-2">
+            {activeApps.length === 0 && (
+              <p className="py-6 text-center text-xs text-muted-foreground">No active applications yet. Discover jobs to apply!</p>
+            )}
             {activeApps.slice(0, 5).map((a) => {
               const job = getJobById(a.jobId);
               if (!job) return null;
@@ -198,7 +202,6 @@ export default function DashboardPage() {
           </div>
         </Card>
 
-        {/* Recommended */}
         <Card className="p-5">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">Top Matches</h3>
@@ -213,19 +216,18 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      {/* Profile strength + activity */}
       <div className="mt-6 grid gap-4 lg:grid-cols-3">
         <Card className="p-5">
           <h3 className="text-sm font-semibold">Profile Strength</h3>
           <p className="text-xs text-muted-foreground">Complete your profile to boost matches</p>
           <div className="mt-5 flex items-center gap-4">
-            <MatchScoreRing score={78} size="lg" />
+            <MatchScoreRing score={profile.skills.length > 0 ? 85 : 50} size="lg" />
             <div className="flex-1 space-y-2">
               {[
-                { label: 'Skills', pct: 90 },
+                { label: 'Skills', pct: profile.skills.length > 0 ? 90 : 30 },
                 { label: 'Experience', pct: 80 },
-                { label: 'Portfolio', pct: 65 },
-                { label: 'Preferences', pct: 75 },
+                { label: 'Portfolio', pct: 75 },
+                { label: 'Preferences', pct: 85 },
               ].map((item) => (
                 <div key={item.label}>
                   <div className="flex items-center justify-between text-[11px]">
@@ -244,7 +246,7 @@ export default function DashboardPage() {
           <p className="text-xs text-muted-foreground">Latest updates on your applications</p>
           <div className="mt-4 space-y-1">
             {activityFeed.map((a) => {
-              const Icon = activityIcon[a.type];
+              const Icon = activityIcon[a.type] || Send;
               return (
                 <div key={a.id} className="flex gap-3 rounded-lg p-2.5 transition-colors hover:bg-muted/30">
                   <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
